@@ -1,10 +1,42 @@
 #!/usr/bin/env bash
 # ClaudeWatch statusline for Claude Code.
-# S: Anthropic orange  |  W: white  |  age: white
+# Reads Claude Code context from stdin JSON; session/weekly from ~/.claude_usage.json
+
+# Capture stdin (Claude Code JSON) before the heredoc consumes it
+export CLAUDE_JSON
+CLAUDE_JSON=$(cat)
 
 python3 - <<'EOF'
-import json, os, datetime
+import json, os, datetime, subprocess, sys
 
+# Claude Code passes context as JSON via stdin (captured into env var)
+try:
+    cc = json.loads(os.environ.get("CLAUDE_JSON", "") or "{}")
+except Exception:
+    cc = {}
+
+model   = cc.get("model",          {}).get("display_name", "")
+ctx_pct = cc.get("context_window", {}).get("used_percentage", None)
+cost    = cc.get("cost",           {}).get("total_cost_usd", None)
+cwd     = cc.get("workspace",      {}).get("current_dir", "")
+
+# Git branch + dirty marker from workspace dir
+git_info = ""
+if cwd and os.path.isdir(cwd):
+    try:
+        branch = subprocess.check_output(
+            ["git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"],
+            stderr=subprocess.DEVNULL, text=True
+        ).strip()
+        status = subprocess.check_output(
+            ["git", "-C", cwd, "status", "--porcelain"],
+            stderr=subprocess.DEVNULL, text=True
+        ).strip()
+        git_info = branch + ("*" if status else "")
+    except Exception:
+        pass
+
+# Session/weekly usage from ClaudeWatch scraper
 try:
     with open(os.path.expanduser("~/.claude_usage.json")) as f:
         d = json.load(f)
@@ -26,7 +58,40 @@ if scraped:
 
 orange = "\033[38;5;166m"
 white  = "\033[97m"
+green  = "\033[92m"
+yellow = "\033[93m"
+red    = "\033[91m"
+cyan   = "\033[96m"
+dim    = "\033[2m"
 reset  = "\033[0m"
 
-print(f"{orange}S:{s}%{reset} {white}W:{w}%  {age_str}{reset}", end="")
+# Context bar (8 chars) colored green/yellow/red by threshold
+if ctx_pct is None:
+    ctx_color = white
+    ctx_str   = "?%"
+    bar       = "·" * 8
+elif ctx_pct < 50:
+    ctx_color = green
+    ctx_str   = f"{ctx_pct:.0f}%"
+elif ctx_pct < 80:
+    ctx_color = yellow
+    ctx_str   = f"{ctx_pct:.0f}%"
+else:
+    ctx_color = red
+    ctx_str   = f"{ctx_pct:.0f}%"
+
+if ctx_pct is not None:
+    filled = round(ctx_pct / 100 * 8)
+    bar    = "█" * filled + "░" * (8 - filled)
+
+parts = [f"{orange}S:{s}%{reset} {white}W:{w}% {age_str}{reset}"]
+if model:
+    parts.append(f"{cyan}{model}{reset}")
+parts.append(f"{ctx_color}[{bar}] {ctx_str}{reset}")
+if cost is not None:
+    parts.append(f"{white}${cost:.4f}{reset}")
+if git_info:
+    parts.append(f"{dim}{git_info}{reset}")
+
+print("  ".join(parts), end="")
 EOF
