@@ -16,7 +16,8 @@ echo "→ Installing login item..."
 PLIST_SRC="$(pwd)/com.claudetracker.menubar.plist"
 PLIST_DST="$HOME/Library/LaunchAgents/com.claudetracker.menubar.plist"
 
-cp "$PLIST_SRC" "$PLIST_DST"
+# Fill in the absolute path so the install survives wherever the repo lives
+sed "s|__MENUBAR_DIR__|$(pwd)|g" "$PLIST_SRC" > "$PLIST_DST"
 
 # Unload first in case an old version is registered
 launchctl bootout "gui/$(id -u)/com.claudetracker.menubar" 2>/dev/null || true

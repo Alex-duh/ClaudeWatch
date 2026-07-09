@@ -319,7 +319,7 @@ class ClaudeWatchApp(rumps.App):
         parts = []
         if s_pct is not None: parts.append(f"S:{s_pct}%")
         if w_pct is not None: parts.append(f"W:{w_pct}%")
-        title = "Claude " + ("  ".join(parts) if parts else "—")
+        title = "  ".join(parts) if parts else "—"
         _set_segments(self, [(title, C_PRI)])
 
         # --- Session bar ---

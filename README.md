@@ -81,13 +81,22 @@ Compares current usage to ~1 hour ago and shows whether you're accelerating, ste
 | `↺ reset` | Session reset detected |
 
 ### Claude Code statusline
-Usage is shown directly in the Claude Code terminal UI — session in Anthropic orange, weekly in white, with a live staleness indicator.
+Usage is shown directly in the Claude Code terminal UI — a single color-coded line with everything you need at a glance.
 
 ![Terminal](terminal.png)
 
 ```
-◆ Claude  S:71% W:14% ·now
+◆ Claude  S:71% W:14% ·2m  claude-sonnet-4-6  [███░░░░░] 42%  $0.0312  main*
 ```
+
+| Segment | Color | Source |
+|---|---|---|
+| `S:71%` session / `W:14%` weekly | Anthropic orange / white | `~/.claude_usage.json` |
+| `·2m` data age | white | time since last scrape |
+| `claude-sonnet-4-6` model name | cyan | Claude Code (stdin JSON) |
+| `[███░░░░░] 42%` context bar | green <50% · yellow <80% · red ≥80% | Claude Code (stdin JSON) |
+| `$0.0312` session cost | white | Claude Code (stdin JSON) |
+| `main*` git branch (`*` = dirty) | dim | `git status` in current workspace |
 
 ### Zero credential risk
 ClaudeWatch reads the `claude.ai/settings/usage` page the same way a human would — no session keys, no API tokens, no cookies extracted. Other tools in this space pull `sk-ant-` session keys from your browser, which carries real account risk. ClaudeWatch never touches your credentials.

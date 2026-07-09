@@ -15,10 +15,13 @@ try:
 except Exception:
     cc = {}
 
-model   = cc.get("model",          {}).get("display_name", "")
-ctx_pct = cc.get("context_window", {}).get("used_percentage", None)
-cost    = cc.get("cost",           {}).get("total_cost_usd", None)
-cwd     = cc.get("workspace",      {}).get("current_dir", "")
+model         = cc.get("model",          {}).get("display_name", "")
+ctx_pct       = cc.get("context_window", {}).get("used_percentage", None)
+ctx_total     = cc.get("context_window", {}).get("context_window",  None)
+cost          = cc.get("cost",           {}).get("total_cost_usd",   None)
+input_tokens  = cc.get("cost",           {}).get("input_tokens",     None)
+output_tokens = cc.get("cost",           {}).get("output_tokens",    None)
+cwd           = cc.get("workspace",      {}).get("current_dir",      "")
 
 # Git branch + dirty marker from workspace dir
 git_info = ""
@@ -84,12 +87,29 @@ if ctx_pct is not None:
     filled = round(ctx_pct / 100 * 8)
     bar    = "█" * filled + "░" * (8 - filled)
 
+# Session token count (input + output cumulative for this session)
+session_tokens = None
+if input_tokens is not None and output_tokens is not None:
+    session_tokens = input_tokens + output_tokens
+elif ctx_pct is not None and ctx_total is not None:
+    # Fallback: estimate from context window occupancy
+    session_tokens = int(ctx_pct / 100 * ctx_total)
+
+def fmt_tokens(n):
+    if n >= 1_000_000:
+        return f"{n/1_000_000:.1f}M"
+    if n >= 1000:
+        return f"{n/1000:.1f}k"
+    return str(n)
+
 parts = [f"{orange}S:{s}%{reset} {white}W:{w}% {age_str}{reset}"]
 if model:
     parts.append(f"{cyan}{model}{reset}")
 parts.append(f"{ctx_color}[{bar}] {ctx_str}{reset}")
+if session_tokens is not None:
+    parts.append(f"{white}{fmt_tokens(session_tokens)} tok{reset}")
 if cost is not None:
-    parts.append(f"{white}${cost:.4f}{reset}")
+    parts.append(f"{dim}${cost:.4f}{reset}")
 if git_info:
     parts.append(f"{dim}{git_info}{reset}")
 
