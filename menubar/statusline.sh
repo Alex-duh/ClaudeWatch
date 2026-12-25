@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # ClaudeWatch statusline for Claude Code.
-# Reads Claude Code context from stdin JSON; session/weekly from ~/.claude_usage.json
+# Reads everything from the JSON Claude Code sends, and saves the plan limits to ~/.claude_usage.json for the menu bar app.
 
 # Capture stdin (Claude Code JSON) before the heredoc consumes it
 export CLAUDE_JSON
 CLAUDE_JSON=$(cat)
+
+# Optional: feed the usagemaxxer skill (https://github.com/Alex-duh/usagemaxxer) if it is installed
+[ -f "$HOME/.claude/skills/usagemaxxer/scripts/capture.py" ] && printf '%s' "$CLAUDE_JSON" | python3 "$HOME/.claude/skills/usagemaxxer/scripts/capture.py" 2>/dev/null
 
 python3 - <<'EOF'
 import json, os, datetime, subprocess, sys
@@ -39,16 +42,35 @@ if cwd and os.path.isdir(cwd):
     except Exception:
         pass
 
-# Session/weekly usage from ClaudeWatch scraper
+# Session/weekly usage, as reported by Claude Code. Idle chats keep sending old numbers, so an older reading never replaces a newer one.
+path = os.path.expanduser("~/.claude_usage.json")
+now  = datetime.datetime.now(datetime.timezone.utc)
 try:
-    with open(os.path.expanduser("~/.claude_usage.json")) as f:
-        d = json.load(f)
-    s       = d.get("sessionPct", "?")
-    w       = d.get("weeklyPct",  "?")
-    scraped = d.get("scrapedAt",  "")
+    with open(path) as f:
+        saved = json.load(f)
+    saved["sessionPct"]
 except Exception:
-    s = w = "?"
-    scraped = ""
+    saved = {}
+limits, fresh = cc.get("rate_limits") or {}, dict(saved)
+for name, key in (("session", "five_hour"), ("weekly", "seven_day")):
+    x = limits.get(key) or {}
+    pct, at = x.get("used_percentage"), x.get("resets_at")
+    old = saved.get(name + "ResetAt") or 0
+    if pct is None or not at or at < old - 120 or (at <= old + 120 and pct < (saved.get(name + "Pct") or 0)):
+        continue
+    fresh.update({name + "Pct": round(pct), name + "ResetAt": at, "scrapedAt": now.isoformat()})
+if fresh != saved:
+    try:
+        with open(f"{path}.{os.getpid()}", "w") as f:
+            json.dump(fresh, f)
+        os.replace(f"{path}.{os.getpid()}", path)
+    except OSError:
+        pass
+
+def live(name):
+    at = fresh.get(name + "ResetAt")
+    return 0 if at and at < now.timestamp() else fresh.get(name + "Pct", "?")
+s, w, scraped = live("session"), live("weekly"), fresh.get("scrapedAt", "")
 
 age_str = "·now"
 if scraped:
