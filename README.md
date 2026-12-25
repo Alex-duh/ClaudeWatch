@@ -1,6 +1,6 @@
 # ClaudeWatch
 
-A minimal macOS menu bar app that shows your Claude session and weekly usage in real time — no browser tab required after setup.
+A minimal macOS menu bar app that shows your Claude session and weekly usage without a browser. It reads two local files and nothing else.
 
 ![Demo](Demo.gif)
 
@@ -37,24 +37,21 @@ cd claude-usage-tracker
 
 ## How it works
 
-Two pieces work together:
-
-**Chrome extension** — runs silently in the background, opens `claude.ai/settings/usage` every 3 minutes, scrapes your usage numbers, and sends them to your Mac over a local HTTP connection (never leaves your machine).
-
-**Menu bar app** — a Python app that listens for that data and keeps your menu bar up to date. Saves every reading to a local history log so it can show sparkline graphs and trends over time.
+Everything stays on your Mac. ClaudeWatch opens no web page and makes no network request.
 
 ```
-claude.ai/settings/usage
-        │
-   content.js  (reads the page)
-        │
-   POST :9999  (localhost only)
-        │
-   Flask server  ──▶  rumps menu bar
-                            │
-                   ~/.claude_usage.json          (current state)
-                   ~/.claude_usage_history.json  (rolling history)
+Claude Code ──▶ statusline.sh ──▶ ~/.claude_usage.json ──┐
+                                                          ├──▶ menu bar (the newest reading wins)
+Claude desktop app ──▶ plan-usage-history.json ───────────┘
 ```
+
+- **Claude Code** gives its status line your official [plan limits and reset times](https://code.claude.com/docs/en/statusline).
+  `statusline.sh` shows them and saves them.
+- **The Claude desktop app** also writes your limits to a local file while its menu bar icon is on. That file has no reset times and is
+  not documented, so it is only the second source and may stop working after an update.
+
+Earlier versions used a Chrome extension that opened the usage page every 3 minutes. **If you installed it, remove it in
+`chrome://extensions`**, or it keeps opening tabs. The old code is in `_archive/chrome-extension/`.
 
 ---
 
@@ -64,7 +61,7 @@ claude.ai/settings/usage
 Both session and weekly usage shown as solid block bars — white filled, grey remaining — that adapt automatically to light and dark mode.
 
 ### Sparkline history graphs
-Every scrape is logged locally. The dropdown shows a mini graph of the last ~45 minutes of readings so you can see usage trajectory at a glance. Toggle it on or off with the **Graph** button in the menu.
+Readings are saved locally, at most one every 3 minutes. The dropdown shows a mini graph of the last 14 readings so you can see usage trajectory at a glance. Toggle it on or off with the **Graph** button in the menu.
 
 ```
 ▁▂▃▄▅▆▇▇██  ↑ +15%
@@ -81,19 +78,28 @@ Compares current usage to ~1 hour ago and shows whether you're accelerating, ste
 | `↺ reset` | Session reset detected |
 
 ### Claude Code statusline
-Usage is shown directly in the Claude Code terminal UI — session in Anthropic orange, weekly in white, with a live staleness indicator.
+Usage is shown directly in the Claude Code terminal UI — a single color-coded line with everything you need at a glance.
 
 ![Terminal](terminal.png)
 
 ```
-◆ Claude  S:71% W:14% ·now
+◆ Claude  S:71% W:14% ·2m  claude-sonnet-4-6  [███░░░░░] 42%  $0.0312  main*
 ```
 
-### Zero credential risk
-ClaudeWatch reads the `claude.ai/settings/usage` page the same way a human would — no session keys, no API tokens, no cookies extracted. Other tools in this space pull `sk-ant-` session keys from your browser, which carries real account risk. ClaudeWatch never touches your credentials.
+| Segment | Color | Source |
+|---|---|---|
+| `S:71%` session / `W:14%` weekly | Anthropic orange / white | Claude Code (stdin JSON) |
+| `·2m` data age | white | time since the numbers last changed |
+| `claude-sonnet-4-6` model name | cyan | Claude Code (stdin JSON) |
+| `[███░░░░░] 42%` context bar | green <50% · yellow <80% · red ≥80% | Claude Code (stdin JSON) |
+| `$0.0312` session cost | white | Claude Code (stdin JSON) |
+| `main*` git branch (`*` = dirty) | dim | `git status` in current workspace |
+
+### No credentials
+ClaudeWatch never reads session keys, API tokens or cookies.
 
 ### Persists across restarts
-Last known values are restored immediately on launch from `~/.claude_usage.json`, so the menu bar always shows real numbers — even before the first scrape of a new session.
+Last known values are restored immediately on launch from `~/.claude_usage.json`, so the menu bar shows your last known numbers right away.
 
 ---
 
@@ -101,8 +107,7 @@ Last known values are restored immediately on launch from `~/.claude_usage.json`
 
 - macOS 12 or later
 - Python 3.9 or later (`python3 --version` to check)
-- Google Chrome
-- Claude paid account (Pro, Team, or Max)
+- Claude Code with a Pro, Max or Ultra plan
 
 ---
 
@@ -128,26 +133,22 @@ bash install.sh
 > launchctl load ~/Library/LaunchAgents/com.claudetracker.menubar.plist
 > ```
 
-### Part 2 — Chrome extension
+### Part 2 — Claude Code status line
 
-1. Open Chrome → `chrome://extensions`
-2. Enable **Developer mode** (toggle, top right)
-3. Click **Load unpacked** → select the `extension/` folder
-4. Navigate to `claude.ai/settings/usage` once to trigger the first scrape
+Add this to `~/.claude/settings.json`, with the real path to this folder:
 
-### Part 3 — Claude Code statusline (optional)
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "bash /path/to/claude-usage-tracker/menubar/statusline.sh"
+  }
+}
+```
 
-Usage is already wired into Claude Code's statusline. The script at `menubar/statusline.sh` reads from the same local JSON file the menu bar app writes, so no extra setup is needed — just make sure the menu bar app is running.
+Send Claude Code one message. The numbers appear after its first reply.
 
----
-
-## How updates work
-
-| Trigger | When |
-|---|---|
-| You visit `claude.ai/settings/usage` | Instantly on page load |
-| Background auto-refresh | Every 3 minutes (silent background tab) |
-| SPA navigation within claude.ai | Detected automatically |
+> Do not install this in a folder that iCloud syncs, such as Documents. iCloud can move the app's files off your Mac, and then it can't start.
 
 ---
 
@@ -155,7 +156,7 @@ Usage is already wired into Claude Code's statusline. The script at `menubar/sta
 
 |  | ClaudeWatch | ClaudeMeter | Claude-Usage-Tracker |
 |---|---|---|---|
-| Language | Python + JS | Swift | Swift |
+| Language | Python | Swift | Swift |
 | macOS requirement | 12+ | 14+ (Sonoma) | 14+ (Sonoma) |
 | Install | `bash install.sh` | Xcode or unsigned .dmg | Xcode or unsigned .dmg |
 | Credential access | None | Extracts session key | Extracts session key + API key |
@@ -170,19 +171,15 @@ Usage is already wired into Claude Code's statusline. The script at `menubar/sta
 
 ```
 ClaudeWatch/
-├── extension/
-│   ├── manifest.json              # Chrome MV3 manifest
-│   ├── content.js                 # Scrapes settings page, POSTs to Flask
-│   └── background.js              # Opens/reloads settings tab every 3 min
-│
 ├── menubar/
-│   ├── app.py                     # Flask server + rumps menu bar app
-│   ├── statusline.sh              # Claude Code statusline script
-│   ├── requirements.txt           # rumps, flask
+│   ├── app.py                     # Menu bar app
+│   ├── statusline.sh              # Claude Code status line; also saves the numbers
+│   ├── requirements.txt           # rumps
 │   ├── install.sh                 # One-time setup + login item registration
 │   ├── start.sh                   # Manual launch for dev/testing
 │   └── com.claudetracker.menubar.plist  # launchd config
 │
+├── _archive/chrome-extension/      # Old version, not used
 ├── .gitignore
 └── README.md
 ```
@@ -191,23 +188,17 @@ ClaudeWatch/
 
 ## Troubleshooting
 
-**Menu bar shows `Claude —`**
-→ Visit `claude.ai/settings/usage` to trigger the first scrape.
+**Menu bar shows `—`**
+→ Send a message in Claude Code, and check that the status line is set up (Part 2).
 
-**`[ClaudeWatch] Server unreachable` in Chrome DevTools**
-→ The menu bar app isn't running: `launchctl load ~/Library/LaunchAgents/com.claudetracker.menubar.plist`
+**The numbers look old**
+→ They only change while Claude Code or the Claude desktop app is in use.
 
-**Port 9999 already in use**
-```bash
-lsof -ti:9999 | xargs kill -9
-launchctl load ~/Library/LaunchAgents/com.claudetracker.menubar.plist
-```
+**Chrome keeps opening the usage page**
+→ That is the old extension. Remove "Claude Usage Tracker" in `chrome://extensions`.
 
 **Sparkline shows `no history yet`**
-→ Normal on first launch. It populates after a few scrapes.
-
-**Scraper breaks after a Claude UI update**
-→ Update the regex patterns in `extension/content.js` → `parseUsage()`. The `[ClaudeTracker]` logs in Chrome DevTools show exactly what text the script found.
+→ Normal on first launch. It fills in as you use Claude Code.
 
 **Checking logs**
 ```bash

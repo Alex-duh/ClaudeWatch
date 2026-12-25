@@ -5,6 +5,7 @@
   "description": "Scrapes Claude usage from settings page and reports to local menu bar app.",
   "permissions": [
     "activeTab",
+    "tabs",
     "alarms",
     "storage"
   ],

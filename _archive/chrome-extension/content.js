@@ -61,6 +61,7 @@ async function scrapeAndSend() {
       } catch (err) {
         console.warn("[ClaudeTracker] Server unreachable — is app.py running?", err.message);
       }
+      chrome.runtime.sendMessage({ type: "scrape-done" }).catch(() => {});
       return;
     }
 
@@ -70,6 +71,7 @@ async function scrapeAndSend() {
 
   console.warn("[ClaudeTracker] Could not find usage data. Page snippet:",
     document.body.innerText.slice(0, 400));
+  chrome.runtime.sendMessage({ type: "scrape-done" }).catch(() => {});
 }
 
 scrapeAndSend();

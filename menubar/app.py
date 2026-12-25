@@ -3,17 +3,17 @@
 
 import json
 import os
-import threading
+import time
 from datetime import datetime
 
 import rumps
-from flask import Flask, request, jsonify
 
-DATA_FILE     = os.path.expanduser("~/.claude_usage.json")
+DATA_FILE     = os.path.expanduser("~/.claude_usage.json")  # written by statusline.sh
+# Written by the Claude desktop app while its menu bar icon is on. Not documented, so it is only a second source.
+APP_FILE      = os.path.expanduser("~/Library/Application Support/Claude/plan-usage-history.json")
 HISTORY_FILE  = os.path.expanduser("~/.claude_usage_history.json")
 SETTINGS_FILE = os.path.expanduser("~/.claude_watch_settings.json")
 MAX_HISTORY   = 200
-PORT          = 9999
 SPARK_CHARS   = "▁▂▃▄▅▆▇█"
 
 # ---------------------------------------------------------------------------
@@ -103,47 +103,42 @@ def _save_settings(s: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Shared state
+# Reading the numbers (local files only)
 # ---------------------------------------------------------------------------
 
-_lock = threading.Lock()
-_usage: dict = {
-    "sessionPct": None, "sessionReset": None,
-    "weeklyPct":  None, "weeklyReset":  None,
-    "scrapedAt":  None,
-}
-
-
-def _load_persisted() -> dict:
-    if os.path.exists(DATA_FILE):
-        try:
-            with open(DATA_FILE) as f:
-                return json.load(f)
-        except (json.JSONDecodeError, OSError):
-            pass
-    return {}
-
-
-def _save(data: dict) -> None:
+def _load_json(path):
     try:
-        with open(DATA_FILE, "w") as f:
-            json.dump(data, f, indent=2)
-    except OSError:
-        pass
+        with open(path) as f:
+            return json.load(f)
+    except (ValueError, OSError):
+        return None
 
 
-def _update_usage(incoming: dict) -> None:
-    with _lock:
-        for key in ("sessionPct", "sessionReset", "weeklyPct", "weeklyReset", "scrapedAt"):
-            if incoming.get(key) is not None:
-                _usage[key] = incoming[key]
-        _save(dict(_usage))
-    _append_history(incoming)
+def _seen(usage) -> float:
+    try:
+        return datetime.fromisoformat(usage["scrapedAt"].replace("Z", "+00:00")).timestamp()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return 0
 
 
 def _get_usage() -> dict:
-    with _lock:
-        return dict(_usage)
+    """The newest of the two sources. A window whose reset time has passed counts as 0%."""
+    u = _load_json(DATA_FILE)
+    u = dict(u) if isinstance(u, dict) else {}
+    try:
+        last = max(_load_json(APP_FILE)["samples"], key=lambda x: x["t"])
+        if last["t"] / 1000 > _seen(u):
+            u.update(sessionPct=round(last["u"]["fh"]), weeklyPct=round(last["u"]["sd"]),
+                     scrapedAt=datetime.fromtimestamp(last["t"] / 1000).astimezone().isoformat())
+    except (TypeError, KeyError, ValueError):
+        pass
+    for name in ("session", "weekly"):
+        at = u.get(name + "ResetAt")
+        if at and at < time.time():
+            u[name + "ResetAt"] = None
+            if _seen(u) < at:
+                u[name + "Pct"] = 0
+    return u
 
 
 # ---------------------------------------------------------------------------
@@ -151,7 +146,11 @@ def _get_usage() -> dict:
 # ---------------------------------------------------------------------------
 
 def _append_history(data: dict) -> None:
+    """One entry per new reading, at most every 3 minutes."""
     if data.get("sessionPct") is None and data.get("weeklyPct") is None:
+        return
+    last = (_get_history() or [{}])[-1]
+    if _seen(data) - _seen({"scrapedAt": last.get("ts")}) < 180:
         return
     entry = {"s": data.get("sessionPct"), "w": data.get("weeklyPct"), "ts": data.get("scrapedAt")}
     try:
@@ -174,50 +173,6 @@ def _get_history() -> list:
         except (json.JSONDecodeError, OSError):
             pass
     return []
-
-
-# ---------------------------------------------------------------------------
-# Flask server
-# ---------------------------------------------------------------------------
-
-flask_app = Flask(__name__)
-
-
-@flask_app.after_request
-def add_cors(response):
-    response.headers["Access-Control-Allow-Origin"]  = "*"
-    response.headers["Access-Control-Allow-Headers"] = "Content-Type"
-    response.headers["Access-Control-Allow-Methods"] = "POST, GET, OPTIONS"
-    return response
-
-
-@flask_app.route("/usage", methods=["OPTIONS"])
-def usage_preflight():
-    return "", 204
-
-
-@flask_app.post("/usage")
-def receive_usage():
-    data = request.get_json(silent=True)
-    if not data:
-        return jsonify({"error": "no JSON body"}), 400
-    _update_usage(data)
-    return jsonify({"status": "ok"}), 200
-
-
-@flask_app.get("/health")
-def health():
-    return jsonify({"status": "ok"}), 200
-
-
-def _run_flask():
-    import logging
-    logging.getLogger("werkzeug").setLevel(logging.ERROR)
-    try:
-        flask_app.run(host="127.0.0.1", port=PORT, debug=False, use_reloader=False)
-    except OSError as e:
-        print(f"[ClaudeWatch] Flask failed to start: {e}")
-        print(f"[ClaudeWatch] Run: lsof -ti:{PORT} | xargs kill -9")
 
 
 # ---------------------------------------------------------------------------
@@ -247,6 +202,15 @@ def _trend_label(values: list) -> str:
     if diff > 2:   return f"↑ +{diff}%"
     if diff < -2:  return f"↓ {diff}%"
     return "→ steady"
+
+
+def _fmt_reset(at):
+    if not at:
+        return None
+    left = round((at - time.time()) / 60)
+    if left < 24 * 60:
+        return f"in {left // 60} h {left % 60} min" if left >= 60 else f"in {left} min"
+    return datetime.fromtimestamp(at).strftime("%a %H:%M")
 
 
 def _fmt_time(iso: str) -> str:
@@ -289,15 +253,11 @@ class ClaudeWatchApp(rumps.App):
             self._item_updated,
             None,
             self._item_toggle_graph,
-            rumps.MenuItem("Open Settings", callback=self._open_settings),
+            rumps.MenuItem("Open usage page", callback=self._open_settings),
             rumps.MenuItem("Quit",          callback=self._quit),
         ]
 
         self._apply_graph_visibility()
-
-        saved = _load_persisted()
-        if saved:
-            _update_usage(saved)
 
         self._timer = rumps.Timer(self._refresh_ui, 30)
         self._timer.start()
@@ -305,10 +265,11 @@ class ClaudeWatchApp(rumps.App):
 
     def _refresh_ui(self, _sender) -> None:
         u       = _get_usage()
+        _append_history(u)
         s_pct   = u.get("sessionPct")
-        s_reset = u.get("sessionReset")
+        s_reset = _fmt_reset(u.get("sessionResetAt"))
         w_pct   = u.get("weeklyPct")
-        w_reset = u.get("weeklyReset")
+        w_reset = _fmt_reset(u.get("weeklyResetAt"))
         scraped = u.get("scrapedAt")
 
         history = _get_history()
@@ -319,7 +280,7 @@ class ClaudeWatchApp(rumps.App):
         parts = []
         if s_pct is not None: parts.append(f"S:{s_pct}%")
         if w_pct is not None: parts.append(f"W:{w_pct}%")
-        title = "Claude " + ("  ".join(parts) if parts else "—")
+        title = "  ".join(parts) if parts else "—"
         _set_segments(self, [(title, C_PRI)])
 
         # --- Session bar ---
@@ -396,6 +357,4 @@ class ClaudeWatchApp(rumps.App):
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    flask_thread = threading.Thread(target=_run_flask, daemon=True)
-    flask_thread.start()
     ClaudeWatchApp().run()

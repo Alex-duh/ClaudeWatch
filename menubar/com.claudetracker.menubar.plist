@@ -8,9 +8,13 @@
 
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/alexanderdu/Documents/Projects/UsageTracker/menubar/.venv/bin/python</string>
-    <string>/Users/alexanderdu/Documents/Projects/UsageTracker/menubar/app.py</string>
+    <string>__MENUBAR_DIR__/.venv/bin/python</string>
+    <string>__MENUBAR_DIR__/app.py</string>
   </array>
+
+  <!-- Interactive so launchd grants a GUI/Aqua session for the menu bar -->
+  <key>ProcessType</key>
+  <string>Interactive</string>
 
   <!-- Start at login and restart automatically if it ever crashes -->
   <key>RunAtLoad</key>
